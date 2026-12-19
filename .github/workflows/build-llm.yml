@@ -1,0 +1,89 @@
+# .github/workflows/build-llm.yml
+#
+# The LLM SoC (designs/llm/gateware/llm_soc_acorn.py): the openXC7-proven Acorn
+# PCIe enumeration SoC plus streaming_decoder_block (TinyStories block 0, real
+# weights) behind BAR0. Built for the Acorn CLE-215+ only — the card the LLM
+# runs on.
+name: "Build: LLM SoC (Acorn)"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "designs/llm/**"
+      - "designs/pcie-enumeration/gateware/pcie_7x/**"
+      - "designs/_shared/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/build-llm.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-acorn-cle-215plus:
+    name: "Acorn CLE-215+ (TinyStories decoder block)"
+    runs-on: ubuntu-latest
+    container:
+      image: regymm/openxc7@sha256:35c910739e3a4b40850b85de31ebc8954985a66e982009f09123b70dbb0e75da
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install cross compiler and Python tooling
+        run: |
+          apt-get update
+          apt-get install -y gcc-riscv64-unknown-elf curl git
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          echo "/prjxray/env/bin" >> $GITHUB_PATH
+
+      - name: Install Python dependencies
+        run: uv sync --extra build
+
+      - name: Patch GTP site types for bracket-form port names
+        run: |
+          uv run python designs/_shared/patch_gtp_sitetype.py \
+            /nextpnr-xilinx/xilinx/external/nextpnr-xilinx-meta/artix7/site_type_GTPE2_CHANNEL.json \
+            /nextpnr-xilinx/xilinx/external/nextpnr-xilinx-meta/artix7/site_type_GTPE2_COMMON.json
+
+      - name: Clear stale chipdb cache
+        run: rm -f /chipdb/*.bin
+
+      - name: Install FASM GTP fixup wrapper
+        run: |
+          [ -f /prjxray/env/bin/fasm2frames.real ] || mv /prjxray/env/bin/fasm2frames /prjxray/env/bin/fasm2frames.real
+          cp designs/_shared/fasm2frames_wrapper.py /prjxray/env/bin/fasm2frames
+          chmod +x /prjxray/env/bin/fasm2frames
+
+      - name: Build LLM SoC (CLE-215+)
+        env:
+          CHIPDB: /chipdb
+          PRJXRAY_DB_DIR: /nextpnr-xilinx/xilinx/external/prjxray-db
+          NEXTPNR_XILINX_PYTHON_DIR: /nextpnr-xilinx/xilinx/python
+        run: |
+          uv run python designs/llm/gateware/llm_soc_acorn.py \
+            --variant cle-215+ \
+            --toolchain openxc7 \
+            --build
+
+      - name: Report nextpnr timing
+        run: |
+          log=$(find designs/llm/build -name "build_sqrl_acorn.log" | head -1)
+          echo "log: $log"
+          grep -E "Max frequency|Critical path|INFO: Timing" "$log" | tail -20 || true
+
+      - name: Upload bitstream
+        uses: actions/upload-artifact@v4
+        with:
+          name: llm-soc-acorn-cle-215plus
+          path: |
+            designs/llm/build/acorn-cle-215p-yosys-nextpnr/gateware/*.bit
+          if-no-files-found: error
