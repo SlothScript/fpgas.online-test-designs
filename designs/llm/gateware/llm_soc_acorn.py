@@ -197,15 +197,19 @@ class LLMSoC(SoCCore):
         self.crg = _CRG(platform, sys_clk_freq)
 
         # SoCCore ------------------------------------------------------------------------------
+        # CPU-less: PCIe bridge is the only bus master (saves big yosys/RAM).
         SoCCore.__init__(
             self,
             platform,
             clk_freq=int(sys_clk_freq),
             ident="fpgas.online LLM SoC (Acorn TinyStories decoder block)",
             ident_version=True,
-            uart_baudrate=115200,
-            integrated_rom_size=0x10000,  # 64 KB BIOS ROM
-            integrated_main_ram_size=0x10000,  # 64 KB SRAM
+            cpu_type=None,
+            integrated_sram_size=0,
+            with_uart=False,
+            with_timer=False,
+            with_ctrl=False,
+            integrated_main_ram_size=0x10000,  # 64 KB SRAM (also anchors BAR0 base)
             **kwargs,
         )
 
