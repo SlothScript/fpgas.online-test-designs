@@ -36,7 +36,7 @@ jobs:
           set -eux
           mkdir -p /tmp/build
           cp designs/llm-uart/gateware/*.sv designs/llm-uart/gateware/*.xdc /tmp/build/
-          cp designs/llm-uart/mem/*.mem designs/llm-uart/host/input_residuals.mem /tmp/build/
+          cp designs/llm-uart/mem/*.mem /tmp/build/
           cd /tmp/build
           yosys -l yosys.log -p "
             read_verilog -sv streaming_layernorm.sv streaming_ffn.sv streaming_block_ffn.sv streaming_matvec.sv streaming_attn_core.sv streaming_attention.sv streaming_decoder_block.sv uart_byte_tx.sv block_uart_top.sv fpga_xilinx_top.sv;
