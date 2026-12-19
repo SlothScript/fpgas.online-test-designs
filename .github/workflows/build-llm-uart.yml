@@ -1,0 +1,58 @@
+name: "Build: LLM UART top (Acorn)"
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "designs/llm-uart/**"
+      - ".github/workflows/build-llm-uart.yml"
+  pull_request:
+    paths:
+      - "designs/llm-uart/**"
+      - ".github/workflows/build-llm-uart.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-acorn-cle-215plus:
+    name: "Acorn CLE-215+ (TinyStories block, UART demo)"
+    runs-on: ubuntu-latest
+    container:
+      image: regymm/openxc7@sha256:35c910739e3a4b40850b85de31ebc8954985a66e982009f09123b70dbb0e75da
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build UART top bitstream
+        env:
+          CHIPDB: /chipdb
+          PRJXRAY_DB_DIR: /nextpnr-xilinx/xilinx/external/prjxray-db
+        run: |
+          set -eux
+          mkdir -p /tmp/build
+          cp designs/llm-uart/gateware/*.sv designs/llm-uart/gateware/*.xdc /tmp/build/
+          cp designs/llm-uart/mem/*.mem designs/llm-uart/host/input_residuals.mem /tmp/build/
+          cd /tmp/build
+          yosys -l yosys.log -p "
+            read_verilog -sv streaming_layernorm.sv streaming_ffn.sv streaming_block_ffn.sv streaming_matvec.sv streaming_attn_core.sv streaming_attention.sv streaming_decoder_block.sv uart_byte_tx.sv block_uart_top.sv fpga_xilinx_top.sv;
+            synth_xilinx -flatten -abc9 -arch xc7 -top fpga_xilinx_top;
+            stat; write_json fpga_top.json"
+          nextpnr-xilinx --chipdb /chipdb/xc7a200tfbg484.bin --xdc acorn_cle215p.xdc \
+            --json fpga_top.json --fasm fpga_top.fasm --seed 1 > nextpnr.log 2>&1 || { tail -60 nextpnr.log; exit 1; }
+          grep -E "Max frequency|Critical path|Device utilisation|Fmax" nextpnr.log | tail -20 || true
+          fpga-as --prjxray_db_path=$PRJXRAY_DB_DIR/artix7 --part xc7a200tfbg484-3 fpga_top.fasm > fpga_top.bit
+          ls -lh fpga_top.bit
+          mkdir -p $GITHUB_WORKSPACE/artifacts
+          cp fpga_top.bit yosys.log nextpnr.log $GITHUB_WORKSPACE/artifacts/
+
+      - name: Upload bitstream
+        uses: actions/upload-artifact@v4
+        with:
+          name: llm-uart-acorn-cle-215plus
+          path: artifacts/
+          if-no-files-found: error
